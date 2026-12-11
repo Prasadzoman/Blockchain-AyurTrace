@@ -85,6 +85,40 @@
           "type": "string"
         },
         {
+          "internalType": "string",
+          "name": "eventType",
+          "type": "string"
+        },
+        {
+          "internalType": "bytes32",
+          "name": "dataHash",
+          "type": "bytes32"
+        },
+        {
+          "internalType": "address",
+          "name": "actor",
+          "type": "address"
+        }
+      ],
+      "name": "addEventFor",
+      "outputs": [
+        {
+          "internalType": "bytes32",
+          "name": "newEventHash",
+          "type": "bytes32"
+        }
+      ],
+      "stateMutability": "nonpayable",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "string",
+          "name": "chainId",
+          "type": "string"
+        },
+        {
           "internalType": "uint256",
           "name": "index",
           "type": "uint256"

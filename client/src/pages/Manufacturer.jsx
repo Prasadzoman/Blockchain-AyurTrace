@@ -3,9 +3,8 @@ import { UserContext } from "../context/UserContext";
 import {
   recordProofOnBlockchain,
   canonicalizeManufacturer,
-  formatTxHash,
-  getExplorerUrl,
 } from "../utils/blockchain";
+import BlockchainProofStatus from "../components/BlockchainProofStatus";
 
 const Manufacturer = () => {
   const { user } = useContext(UserContext);
@@ -214,44 +213,11 @@ const Manufacturer = () => {
             <img src={qrCode} alt="Product Batch QR" className="mx-auto border rounded-lg" />
 
             {/* Blockchain Status Display */}
-            {blockchainLoading && (
-              <div className="mt-4 p-4 bg-indigo-50 border border-indigo-200 rounded-xl text-indigo-800 flex items-center justify-center space-x-2 text-sm font-medium">
-                <div className="animate-spin rounded-full h-4 w-4 border-2 border-indigo-600 border-t-transparent"></div>
-                <span>Waiting for MetaMask confirmation to record on Ethereum...</span>
-              </div>
-            )}
-
-            {blockchainStatus && (
-              <div className="mt-4 p-4 bg-emerald-50 border border-emerald-300 rounded-xl text-emerald-950 text-left">
-                <div className="flex items-center space-x-2 font-semibold text-emerald-800">
-                  <span className="text-emerald-600 font-bold text-base">✓</span>
-                  <span>Recorded on Ethereum</span>
-                </div>
-                <div className="mt-2 text-xs space-y-1 font-mono text-gray-700">
-                  <div>
-                    <span className="font-sans font-medium text-gray-500">Transaction: </span>
-                    <a
-                      href={getExplorerUrl(blockchainStatus.txHash)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-blue-600 hover:underline font-semibold"
-                    >
-                      {formatTxHash(blockchainStatus.txHash)}
-                    </a>
-                  </div>
-                  <div>
-                    <span className="font-sans font-medium text-gray-500">Data Hash: </span>
-                    <span className="break-all">{blockchainStatus.dataHash}</span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {blockchainError && (
-              <div className="mt-4 p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs">
-                ⚠️ {blockchainError}
-              </div>
-            )}
+            <BlockchainProofStatus
+              loading={blockchainLoading}
+              status={blockchainStatus}
+              error={blockchainError}
+            />
           </div>
         )}
       </div>

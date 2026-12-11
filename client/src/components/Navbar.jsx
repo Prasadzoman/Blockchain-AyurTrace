@@ -2,7 +2,7 @@
 import { useState, useEffect, useContext } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { UserContext } from "../context/UserContext";
-import { connectWallet, formatAddress } from "../utils/blockchain";
+import { connectWallet, formatAddress, hasMetaMask } from "../utils/blockchain";
 
 const Navbar = () => {
   const [isOpen, setIsOpen] = useState(false);
@@ -91,7 +91,7 @@ const Navbar = () => {
             <span>Agastya Trace</span>
           </Link>
           <span className="text-xs bg-indigo-900/60 border border-indigo-400/30 text-indigo-200 px-2 py-0.5 rounded-full font-mono">
-            Ethereum Layer
+            Gasless Layer • 0 Gas
           </span>
         </div>
 
@@ -150,7 +150,11 @@ const Navbar = () => {
               onClick={handleConnectWallet}
               disabled={isConnecting}
               className="flex items-center space-x-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-medium text-xs rounded-lg transition-all shadow-sm"
-              title={walletAddress ? `Connected: ${walletAddress}` : "Connect MetaMask Wallet"}
+              title={
+                walletAddress
+                  ? `Connected (${hasMetaMask() ? "MetaMask" : "Gasless Signer"}): ${walletAddress}`
+                  : "Connect Wallet (0 Gas)"
+              }
             >
               <span>🦊</span>
               <span>

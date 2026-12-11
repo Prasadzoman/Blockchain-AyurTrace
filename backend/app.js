@@ -12,7 +12,9 @@ const Transport = require("./model/transporter");
 const Processing = require("./model/processing");
 const LabTesting = require("./model/lab");
 const QRCode = require("qrcode");
-const ProductBatch=require("./model/ProductBatch")
+const ProductBatch = require("./model/ProductBatch");
+const aiMedicineService = require("./services/aiMedicineService");
+const { relayStageProof } = require("./services/blockchainRelayer");
 const app = express();
 const cors = require("cors");
 app.set('trust proxy', 1);
@@ -491,7 +493,118 @@ app.post("/api/product-batch", async (req, res) => {
   }
 });
 
+// ------------------ AI MEDICINE GUIDE ------------------
+// GET /api/medicine-guide/:batchId - Retrieve verified AI medicine guide for a product batch
+app.get("/api/medicine-guide/:batchId", async (req, res) => {
+  try {
+    const { batchId } = req.params;
+
+    // Never trust client-supplied data - fetch directly from MongoDB
+    const batch = await ProductBatch.findById(batchId)
+      .populate("manufacturerId", "username email")
+      .populate({
+        path: "labTests",
+        populate: { path: "labTechnician", select: "username email" },
+      })
+      .lean();
+
+    if (!batch) {
+      return res.status(404).json({ message: "Product batch not found" });
+    }
+
+    let collectorIds = batch.labTests ? batch.labTests.map((lab) => lab.collectorId) : [];
+    collectorIds = [...new Set(collectorIds.filter(Boolean).map((id) => id.toString()))];
+
+    const collectors = await Collector.find({ _id: { $in: collectorIds } })
+      .populate("userId", "username email")
+      .select("species quantity farmingType location sensors timestamp plantPart userId")
+      .lean();
+
+    const processing = await Processing.find({ collectorId: { $in: collectorIds } })
+      .populate("processor", "username email")
+      .lean();
+
+    const guide = await aiMedicineService.generateMedicineGuide({
+      productBatch: batch,
+      collectors,
+      labTests: batch.labTests || [],
+      processing,
+    });
+
+    res.json({ success: true, guide });
+  } catch (err) {
+    console.error("Error generating medicine guide:", err);
+    res.status(500).json({ message: "Failed to generate medicine guide", error: err.message });
+  }
+});
+
+// POST /api/medicine-guide/:batchId/ask - Follow-up Q&A anchored in verified product data
+app.post("/api/medicine-guide/:batchId/ask", async (req, res) => {
+  try {
+    const { batchId } = req.params;
+    const { question, history } = req.body;
+
+    if (!question || typeof question !== "string" || !question.trim()) {
+      return res.status(400).json({ message: "A question is required" });
+    }
+
+    // Never trust client-supplied data - fetch directly from MongoDB
+    const batch = await ProductBatch.findById(batchId)
+      .populate("manufacturerId", "username email")
+      .populate({
+        path: "labTests",
+        populate: { path: "labTechnician", select: "username email" },
+      })
+      .lean();
+
+    if (!batch) {
+      return res.status(404).json({ message: "Product batch not found" });
+    }
+
+    let collectorIds = batch.labTests ? batch.labTests.map((lab) => lab.collectorId) : [];
+    collectorIds = [...new Set(collectorIds.filter(Boolean).map((id) => id.toString()))];
+
+    const collectors = await Collector.find({ _id: { $in: collectorIds } })
+      .populate("userId", "username email")
+      .select("species quantity farmingType location sensors timestamp plantPart userId")
+      .lean();
+
+    const answerResponse = await aiMedicineService.answerMedicineQuestion(
+      {
+        productBatch: batch,
+        collectors,
+        labTests: batch.labTests || [],
+      },
+      question.trim(),
+      history || []
+    );
+
+    res.json({ success: true, ...answerResponse });
+  } catch (err) {
+    console.error("Error answering medicine question:", err);
+    res.status(500).json({ message: "Failed to answer question", error: err.message });
+  }
+});
+
+// ------------------ GASLESS BLOCKCHAIN RELAYER ------------------
+app.post("/api/blockchain/relay", async (req, res) => {
+  try {
+    if (!req.isAuthenticated()) {
+      return res.status(401).json({ message: "Not authenticated" });
+    }
+
+    const result = await relayStageProof(req.body || {});
+    res.status(200).json(result);
+  } catch (err) {
+    console.error("Gasless relay error:", err);
+    const status = /required|Invalid/i.test(err.message) ? 400 : 500;
+    res.status(status).json({
+      message: err.message || "Failed to relay gasless blockchain proof",
+    });
+  }
+});
 
 // ------------------ START SERVER ------------------
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+

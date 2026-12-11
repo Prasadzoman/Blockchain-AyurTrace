@@ -54,6 +54,7 @@ async function runTests() {
   console.log("\n[Test 2] Contract ABI Function Signatures Check...");
   const contractInterface = new ethers.Interface(abi);
   assert.ok(contractInterface.getFunction("addEvent"), "addEvent function exists");
+  assert.ok(contractInterface.getFunction("addEventFor"), "addEventFor function exists");
   assert.ok(contractInterface.getFunction("getEvents"), "getEvents function exists");
   assert.ok(contractInterface.getFunction("getEventCount"), "getEventCount function exists");
   assert.ok(contractInterface.getFunction("latestEventHash"), "latestEventHash function exists");

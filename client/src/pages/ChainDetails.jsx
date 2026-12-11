@@ -9,6 +9,7 @@ import {
   formatAddress,
   formatTxHash,
   getExplorerUrl,
+  isLocalBlockchain,
   CONTRACT_ADDRESS,
 } from "../utils/blockchain";
 
@@ -282,7 +283,9 @@ const ChainDetails = () => {
                 <div className="flex items-center space-x-4 mt-2 text-xs text-gray-600">
                   <p>
                     <span className="font-semibold text-gray-700">Network: </span>
-                    <span className="text-indigo-600 font-medium">Ethereum Sepolia</span>
+                    <span className="text-indigo-600 font-medium">
+                      {isLocalBlockchain() ? "Local EVM (Gasless • 0 ETH)" : "Ethereum Sepolia (Gasless)"}
+                    </span>
                   </p>
                   <p>
                     <span className="font-semibold text-gray-700">Blockchain Events: </span>

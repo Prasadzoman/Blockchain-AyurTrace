@@ -43,6 +43,33 @@ contract AgastyaTrace {
         string calldata eventType,
         bytes32 dataHash
     ) external returns (bytes32 newEventHash) {
+        return _recordEvent(chainId, eventType, dataHash, msg.sender);
+    }
+
+    /**
+     * @notice Record a supply-chain stage proof on behalf of a signing actor (gasless relayer)
+     * @param chainId Unique supply-chain identifier (e.g. MongoDB collector _id)
+     * @param eventType Stage type (e.g., COLLECTED, TRANSPORTED, PROCESSED, LAB_TESTED, MANUFACTURED)
+     * @param dataHash Cryptographic hash (Keccak-256) of canonical stage data
+     * @param actor Wallet address of the actor who signed the stage permission
+     * @return newEventHash The new cumulative event hash for the chain
+     */
+    function addEventFor(
+        string calldata chainId,
+        string calldata eventType,
+        bytes32 dataHash,
+        address actor
+    ) external returns (bytes32 newEventHash) {
+        require(actor != address(0), "AgastyaTrace: actor cannot be zero");
+        return _recordEvent(chainId, eventType, dataHash, actor);
+    }
+
+    function _recordEvent(
+        string calldata chainId,
+        string calldata eventType,
+        bytes32 dataHash,
+        address actor
+    ) internal returns (bytes32 newEventHash) {
         require(bytes(chainId).length > 0, "AgastyaTrace: chainId cannot be empty");
         require(bytes(eventType).length > 0, "AgastyaTrace: eventType cannot be empty");
         require(dataHash != bytes32(0), "AgastyaTrace: dataHash cannot be zero");
@@ -55,7 +82,7 @@ contract AgastyaTrace {
             dataHash: dataHash,
             previousHash: prevHash,
             timestamp: eventTimestamp,
-            actor: msg.sender
+            actor: actor
         });
 
         _chainEvents[chainId].push(newEvent);
@@ -68,7 +95,7 @@ contract AgastyaTrace {
                 dataHash,
                 prevHash,
                 eventTimestamp,
-                msg.sender
+                actor
             )
         );
 
@@ -80,7 +107,7 @@ contract AgastyaTrace {
             dataHash,
             prevHash,
             eventTimestamp,
-            msg.sender
+            actor
         );
     }
 

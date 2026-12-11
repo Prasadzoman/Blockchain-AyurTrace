@@ -108,4 +108,22 @@ describe("AgastyaTrace Smart Contract", function () {
       agastyaTrace.addEvent("chain123", "COLLECTED", ethers.ZeroHash)
     ).to.be.revertedWith("AgastyaTrace: dataHash cannot be zero");
   });
+
+  it("should record event on behalf of signing actor via addEventFor (gasless relayer)", async function () {
+    const chainId = "66f8a2b3c1234567890abcd3";
+    const dataHash = ethers.keccak256(ethers.toUtf8Bytes("relayed_collector_data"));
+
+    // Transporter acts as relayer submitting proof signed by owner
+    await agastyaTrace.connect(transporter).addEventFor(chainId, "COLLECTED", dataHash, owner.address);
+
+    const events = await agastyaTrace.getEvents(chainId);
+    expect(events.length).to.equal(1);
+    expect(events[0].actor).to.equal(owner.address);
+    expect(events[0].dataHash).to.equal(dataHash);
+    expect(events[0].previousHash).to.equal(ethers.ZeroHash);
+
+    await expect(
+      agastyaTrace.connect(transporter).addEventFor(chainId, "COLLECTED", dataHash, ethers.ZeroAddress)
+    ).to.be.revertedWith("AgastyaTrace: actor cannot be zero");
+  });
 });

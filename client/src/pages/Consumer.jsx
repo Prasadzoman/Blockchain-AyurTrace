@@ -1,8 +1,12 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Scanner } from "@yudiel/react-qr-scanner";
 import { MapContainer, TileLayer, Marker, Popup } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import AiMedicineGuide from "../components/AiMedicineGuide";
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
 
 // Fix Leaflet default marker icon issue
 delete L.Icon.Default.prototype._getIconUrl;
@@ -16,11 +20,23 @@ L.Icon.Default.mergeOptions({
 });
 
 const Consumer = () => {
+  const [searchParams] = useSearchParams();
   const [scanning, setScanning] = useState(false);
   const [qrData, setQrData] = useState("");
+  const [manualBatchId, setManualBatchId] = useState("");
   const [chainInfo, setChainInfo] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  // Check URL query parameters (e.g. /consumer?batchId=6a8af9107eeca5a833022832)
+  useEffect(() => {
+    const paramBatchId = searchParams.get("batchId");
+    if (paramBatchId && paramBatchId !== qrData) {
+      setQrData(paramBatchId);
+      setManualBatchId(paramBatchId);
+      fetchChainInfo(paramBatchId);
+    }
+  }, [searchParams]);
 
   const handleScan = (result) => {
     if (result && result[0]?.rawValue) {
@@ -28,10 +44,17 @@ const Consumer = () => {
         const scannedValue = result[0].rawValue;
         console.log("Raw QR data:", scannedValue);
 
-        const parsed = JSON.parse(scannedValue);
-        const batchId = parsed.productBatchId;
+        let batchId = scannedValue;
+        try {
+          const parsed = JSON.parse(scannedValue);
+          batchId = parsed.productBatchId || scannedValue;
+        } catch {
+          // If raw QR contains direct batch ID string, use as is
+          batchId = scannedValue;
+        }
 
         setQrData(batchId);
+        setManualBatchId(batchId);
         setScanning(false);
         setError("");
 
@@ -44,9 +67,11 @@ const Consumer = () => {
   };
 
   const fetchChainInfo = async (batchId) => {
+    if (!batchId) return;
     setLoading(true);
+    setError("");
     try {
-      const res = await fetch(`http://localhost:5000/trace/product-batch/${batchId}`, {
+      const res = await fetch(`${API_BASE}/trace/product-batch/${batchId}`, {
         method: "GET",
         credentials: "include",
       });
@@ -158,12 +183,63 @@ const Consumer = () => {
         {/* QR Scanner */}
         <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-6 mb-6">
           {!scanning ? (
-            <button
-              onClick={() => setScanning(true)}
-              className="w-full bg-gradient-to-r from-purple-600 to-pink-600 text-white py-4 rounded-xl font-semibold hover:from-purple-700 hover:to-pink-700 transition-all"
-            >
-              Start QR Scanner
-            </button>
+            <div className="space-y-4">
+              <button
+                onClick={() => setScanning(true)}
+                className="w-full bg-gradient-to-r from-purple-600 to-pink-600 text-white py-4 rounded-xl font-semibold hover:from-purple-700 hover:to-pink-700 transition-all flex items-center justify-center space-x-2 shadow-md"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
+                </svg>
+                <span>Start QR Scanner</span>
+              </button>
+
+              <div className="flex items-center my-3">
+                <div className="flex-1 border-t border-gray-200"></div>
+                <span className="px-3 text-xs uppercase font-medium text-gray-400">or enter batch ID manually</span>
+                <div className="flex-1 border-t border-gray-200"></div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-3">
+                <input
+                  type="text"
+                  placeholder="Enter Batch ID (e.g. 6a8af9107eeca5a833022832)"
+                  value={manualBatchId}
+                  onChange={(e) => setManualBatchId(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && manualBatchId.trim()) {
+                      setQrData(manualBatchId.trim());
+                      fetchChainInfo(manualBatchId.trim());
+                    }
+                  }}
+                  className="flex-1 px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-purple-400 font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (manualBatchId.trim()) {
+                      setQrData(manualBatchId.trim());
+                      fetchChainInfo(manualBatchId.trim());
+                    }
+                  }}
+                  className="bg-purple-600 hover:bg-purple-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold transition-all shadow-sm"
+                >
+                  Verify Batch
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const sampleId = "6a8af9107eeca5a833022832";
+                    setManualBatchId(sampleId);
+                    setQrData(sampleId);
+                    fetchChainInfo(sampleId);
+                  }}
+                  className="bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 px-4 py-2.5 rounded-xl text-xs font-medium transition-all"
+                >
+                  Load Sample Batch
+                </button>
+              </div>
+            </div>
           ) : (
             <div className="relative">
               <div className="rounded-2xl overflow-hidden border-4 border-purple-200 shadow-lg">
@@ -232,6 +308,12 @@ const Consumer = () => {
                 </div>
               </div>
             </div>
+
+            {/* AI Medicine Guide */}
+            <AiMedicineGuide
+              batchId={chainInfo.productBatch?._id || qrData}
+              chainInfo={chainInfo}
+            />
 
             {/* Collectors */}
             {chainInfo.collectors?.length > 0 && (

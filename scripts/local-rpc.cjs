@@ -25,6 +25,7 @@ console.log("====================================================\n");
 const chainEvents = new Map(); // chainId -> TraceEvent[]
 const latestHashes = new Map(); // chainId -> bytes32
 const txReceipts = new Map(); // txHash -> receipt
+const nonces = new Map(); // lowercase address -> number
 let blockNumber = 1;
 
 function jsonRpcSuccess(id, result) {
@@ -84,36 +85,79 @@ const server = http.createServer(async (req, res) => {
             responses.push(jsonRpcSuccess(id, `0x${blockNumber.toString(16)}`));
             break;
 
+          case "eth_getBlockByNumber":
+          case "eth_getBlockByHash": {
+            const blkHex = `0x${blockNumber.toString(16)}`;
+            const blkHash = ethers.keccak256(ethers.toUtf8Bytes(String(blockNumber)));
+            const parentHash =
+              blockNumber > 1
+                ? ethers.keccak256(ethers.toUtf8Bytes(String(blockNumber - 1)))
+                : ethers.ZeroHash;
+            responses.push(
+              jsonRpcSuccess(id, {
+                number: blkHex,
+                hash: blkHash,
+                parentHash,
+                nonce: "0x0000000000000000",
+                sha3Uncles: ethers.ZeroHash,
+                logsBloom: "0x" + "0".repeat(512),
+                transactionsRoot: ethers.ZeroHash,
+                stateRoot: ethers.ZeroHash,
+                receiptsRoot: ethers.ZeroHash,
+                miner: "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+                difficulty: "0x0",
+                totalDifficulty: "0x0",
+                extraData: "0x",
+                size: "0x100",
+                gasLimit: "0x1c9c380",
+                gasUsed: "0x0",
+                baseFeePerGas: "0x0",
+                timestamp: `0x${Math.floor(Date.now() / 1000).toString(16)}`,
+                transactions: [],
+                uncles: [],
+              })
+            );
+            break;
+          }
+
           case "eth_getBalance":
             // Always return 10,000 ETH for any queried account so gas is never an issue
             responses.push(jsonRpcSuccess(id, "0x21e19e0c9bab2400000"));
             break;
 
-          case "eth_getTransactionCount":
+          case "eth_accounts":
+            responses.push(jsonRpcSuccess(id, ["0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"]));
+            break;
+
+          case "eth_getTransactionCount": {
+            const addr = (params[0] || "").toLowerCase();
+            const count = nonces.get(addr) || 0;
+            responses.push(jsonRpcSuccess(id, `0x${count.toString(16)}`));
+            break;
+          }
+
+          case "eth_gasPrice":
+            // Zero-gas local network: no gas fee required
             responses.push(jsonRpcSuccess(id, "0x0"));
             break;
 
-          case "eth_gasPrice":
-            responses.push(jsonRpcSuccess(id, "0x3b9aca00")); // 1 gwei
-            break;
-
           case "eth_maxPriorityFeePerGas":
-            responses.push(jsonRpcSuccess(id, "0x3b9aca00"));
+            responses.push(jsonRpcSuccess(id, "0x0"));
             break;
 
           case "eth_feeHistory":
             responses.push(
               jsonRpcSuccess(id, {
                 oldestBlock: "0x1",
-                baseFeePerGas: ["0x3b9aca00", "0x3b9aca00"],
-                gasUsedRatio: [0.1],
-                reward: [["0x3b9aca00"]],
+                baseFeePerGas: ["0x0", "0x0"],
+                gasUsedRatio: [0.0],
+                reward: [["0x0"]],
               })
             );
             break;
 
           case "eth_estimateGas":
-            responses.push(jsonRpcSuccess(id, "0x186a0")); // 100,000
+            responses.push(jsonRpcSuccess(id, "0x186a0")); // gas limit estimate (at 0 gasPrice = 0 ETH fee)
             break;
 
           case "eth_sendRawTransaction": {
@@ -123,16 +167,22 @@ const server = http.createServer(async (req, res) => {
             const from = parsedTx.from;
             const data = parsedTx.data;
 
-            console.log(`\n[Tx Received] Hash: ${txHash}`);
-            console.log(`[Tx Received] From: ${from}`);
+            if (from) {
+              const lowerFrom = from.toLowerCase();
+              nonces.set(lowerFrom, (nonces.get(lowerFrom) || 0) + 1);
+            }
+
+            console.log(`\n[Gasless Tx Received] Hash: ${txHash}`);
+            console.log(`[Gasless Tx Received] Relayer/Sender: ${from} | Gas Fee: 0 ETH`);
 
             // Decode function call
             try {
               const decoded = iface.parseTransaction({ data, value: parsedTx.value });
-              if (decoded && decoded.name === "addEvent") {
+              if (decoded && (decoded.name === "addEvent" || decoded.name === "addEventFor")) {
                 const chainId = decoded.args[0];
                 const eventType = decoded.args[1];
                 const dataHash = decoded.args[2];
+                const actor = decoded.name === "addEventFor" ? decoded.args[3] : from;
 
                 if (!chainEvents.has(chainId)) {
                   chainEvents.set(chainId, []);
@@ -144,7 +194,7 @@ const server = http.createServer(async (req, res) => {
                 // Cumulative hash according to contract logic
                 const cumulativeHash = ethers.solidityPackedKeccak256(
                   ["string", "string", "bytes32", "bytes32", "uint256", "address"],
-                  [chainId, eventType, dataHash, prevHash, timestamp, from]
+                  [chainId, eventType, dataHash, prevHash, timestamp, actor]
                 );
 
                 const newEvent = {
@@ -152,14 +202,15 @@ const server = http.createServer(async (req, res) => {
                   dataHash,
                   previousHash: prevHash,
                   timestamp,
-                  actor: from,
+                  actor,
                 };
 
                 chainEvents.get(chainId).push(newEvent);
                 latestHashes.set(chainId, cumulativeHash);
                 blockNumber++;
 
-                console.log(`✓ [Proof Added] Stage: ${eventType} | Chain: ${chainId}`);
+                console.log(`✓ [Proof Added - 0 Gas] Stage: ${eventType} | Chain: ${chainId}`);
+                console.log(`✓ Actor:         ${actor}`);
                 console.log(`✓ Data Hash:     ${dataHash}`);
                 console.log(`✓ Previous Hash: ${prevHash}`);
               }
@@ -167,7 +218,7 @@ const server = http.createServer(async (req, res) => {
               console.warn("Could not decode function (or raw deployment):", decodeErr.message);
             }
 
-            // Create receipt
+            // Create zero-gas receipt
             const receipt = {
               transactionHash: txHash,
               transactionIndex: "0x0",
@@ -175,13 +226,14 @@ const server = http.createServer(async (req, res) => {
               blockNumber: `0x${blockNumber.toString(16)}`,
               from: from,
               to: parsedTx.to,
-              cumulativeGasUsed: "0x5208",
-              gasUsed: "0x5208",
+              cumulativeGasUsed: "0x0",
+              gasUsed: "0x0",
+              effectiveGasPrice: "0x0",
               contractAddress: null,
               logs: [],
               logsBloom: "0x" + "0".repeat(512),
               status: "0x1", // 1 = success
-              type: "0x2",
+              type: "0x0",
             };
             txReceipts.set(txHash, receipt);
 
@@ -197,8 +249,9 @@ const server = http.createServer(async (req, res) => {
               blockHash: "0x" + "1".repeat(64),
               blockNumber: "0x1",
               status: "0x1",
-              cumulativeGasUsed: "0x5208",
-              gasUsed: "0x5208",
+              cumulativeGasUsed: "0x0",
+              gasUsed: "0x0",
+              effectiveGasPrice: "0x0",
               logs: [],
             };
             responses.push(jsonRpcSuccess(id, receipt));
@@ -217,7 +270,7 @@ const server = http.createServer(async (req, res) => {
                 to: artifact.address,
                 value: "0x0",
                 gas: "0x186a0",
-                gasPrice: "0x3b9aca00",
+                gasPrice: "0x0",
                 input: "0x",
               })
             );

@@ -11,12 +11,47 @@ export const CONTRACT_ADDRESS =
   "0x0000000000000000000000000000000000000000";
 
 export const SEPOLIA_RPC_URL =
-  import.meta.env.VITE_SEPOLIA_RPC_URL || "https://rpc.sepolia.org";
+  import.meta.env.VITE_SEPOLIA_RPC_URL || "http://127.0.0.1:8545";
 
 export const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
 
 export const CONTRACT_ABI = contractArtifact.abi;
+
+const LOCAL_GASLESS_PK_KEY = "agastya_gasless_wallet_pk";
+
+export const PROOF_TYPES = {
+  StageProof: [
+    { name: "action", type: "string" },
+    { name: "chainId", type: "string" },
+    { name: "eventType", type: "string" },
+    { name: "dataHash", type: "bytes32" },
+    { name: "actor", type: "address" },
+    { name: "gasFee", type: "string" },
+    { name: "timestamp", type: "uint256" },
+  ],
+};
+
+let permissionPromptHandler = null;
+
+export function registerPermissionPromptHandler(handler) {
+  permissionPromptHandler = handler;
+}
+
+export function unregisterPermissionPromptHandler() {
+  permissionPromptHandler = null;
+}
+
+export function isLocalBlockchain() {
+  return (
+    SEPOLIA_RPC_URL.includes("127.0.0.1") ||
+    SEPOLIA_RPC_URL.includes("localhost")
+  );
+}
+
+export function hasMetaMask() {
+  return typeof window !== "undefined" && Boolean(window.ethereum);
+}
 
 /**
  * Format address for UI display (e.g. 0x1234...abcd)
@@ -37,47 +72,72 @@ export function formatTxHash(hash) {
 }
 
 /**
- * Get Etherscan link for Sepolia
+ * Get Etherscan link for Sepolia (or '#' on local zero-gas node)
  */
 export function getExplorerUrl(hashOrAddress, type = "tx") {
-  if (!hashOrAddress) return "#";
+  if (!hashOrAddress || isLocalBlockchain()) return "#";
   return `https://sepolia.etherscan.io/${type}/${hashOrAddress}`;
 }
 
 /**
- * Get read-only or browser Web3 provider
+ * Get read-only RPC provider pointing to the configured blockchain node
  */
 export function getProvider() {
+  if (SEPOLIA_RPC_URL) {
+    return new ethers.JsonRpcProvider(SEPOLIA_RPC_URL);
+  }
   if (typeof window !== "undefined" && window.ethereum) {
     return new ethers.BrowserProvider(window.ethereum);
   }
-  return new ethers.JsonRpcProvider(SEPOLIA_RPC_URL);
+  return new ethers.JsonRpcProvider("http://127.0.0.1:8545");
+}
+
+function getOrCreateLocalGaslessWallet() {
+  if (typeof window === "undefined") {
+    return ethers.Wallet.createRandom();
+  }
+  let pk = window.localStorage.getItem(LOCAL_GASLESS_PK_KEY);
+  if (!pk) {
+    const wallet = ethers.Wallet.createRandom();
+    pk = wallet.privateKey;
+    window.localStorage.setItem(LOCAL_GASLESS_PK_KEY, pk);
+  }
+  return new ethers.Wallet(pk);
 }
 
 /**
- * Connect to MetaMask wallet
+ * Connect to MetaMask wallet (or local gasless browser signer if MetaMask is absent)
  */
 export async function connectWallet() {
-  if (typeof window === "undefined" || !window.ethereum) {
-    throw new Error("MetaMask is not installed. Please install MetaMask to interact with Ethereum.");
+  if (hasMetaMask()) {
+    const provider = new ethers.BrowserProvider(window.ethereum);
+    const accounts = await provider.send("eth_requestAccounts", []);
+    if (!accounts || accounts.length === 0) {
+      throw new Error("No accounts found. Please unlock MetaMask.");
+    }
+
+    const signer = await provider.getSigner();
+    const address = await signer.getAddress();
+    const network = await provider.getNetwork();
+
+    return {
+      provider,
+      signer,
+      address,
+      chainId: Number(network.chainId),
+      networkName: network.name,
+      isMetaMask: true,
+    };
   }
 
-  const provider = new ethers.BrowserProvider(window.ethereum);
-  const accounts = await provider.send("eth_requestAccounts", []);
-  if (!accounts || accounts.length === 0) {
-    throw new Error("No accounts found. Please unlock MetaMask.");
-  }
-
-  const signer = await provider.getSigner();
-  const address = await signer.getAddress();
-  const network = await provider.getNetwork();
-
+  const wallet = getOrCreateLocalGaslessWallet();
   return {
-    provider,
-    signer,
-    address,
-    chainId: Number(network.chainId),
-    networkName: network.name,
+    provider: getProvider(),
+    signer: wallet,
+    address: wallet.address,
+    chainId: 31337,
+    networkName: "gasless-local",
+    isMetaMask: false,
   };
 }
 
@@ -220,7 +280,8 @@ export function canonicalizeManufacturer(data) {
 }
 
 /**
- * Execute MetaMask transaction to record event proof on Ethereum
+ * Ask user wallet permission (MetaMask EIP-712 signature or in-app gasless prompt)
+ * and relay the transaction on-chain with ZERO gas fee charged to the user.
  */
 export async function recordProofOnBlockchain(chainId, eventType, canonicalData) {
   if (!chainId) {
@@ -230,28 +291,70 @@ export async function recordProofOnBlockchain(chainId, eventType, canonicalData)
     throw new Error("Canonical data is required for computing data hash.");
   }
 
-  const { signer, address } = await connectWallet();
-  const contract = getAgastyaContract(signer);
-
+  const { signer, address, chainId: walletChainId, isMetaMask } = await connectWallet();
   const dataHash = hashCanonicalData(canonicalData);
-  console.log(`[Blockchain] Recording ${eventType} for chain ${chainId}`);
-  console.log(`[Blockchain] Computed Data Hash: ${dataHash}`);
+  const timestamp = Math.floor(Date.now() / 1000);
 
-  const tx = await contract.addEvent(chainId, eventType, dataHash);
-  console.log(`[Blockchain] Transaction submitted: ${tx.hash}`);
-
-  const receipt = await tx.wait();
-  console.log(`[Blockchain] Transaction confirmed in block: ${receipt.blockNumber}`);
-
-  return {
-    success: true,
-    txHash: tx.hash,
-    blockNumber: receipt.blockNumber,
-    dataHash,
-    actor: address,
-    eventType,
-    chainId,
+  const domain = {
+    name: "AgastyaTrace",
+    version: "1",
+    chainId: walletChainId || 31337,
   };
+
+  const message = {
+    action: "Record Supply-Chain Stage Proof (Zero Gas)",
+    chainId: String(chainId),
+    eventType: String(eventType),
+    dataHash,
+    actor: ethers.getAddress(address),
+    gasFee: "0 ETH (Gasless)",
+    timestamp,
+  };
+
+  if (!isMetaMask && permissionPromptHandler) {
+    const approved = await permissionPromptHandler({
+      chainId: String(chainId),
+      eventType: String(eventType),
+      dataHash,
+      actor: address,
+      contractAddress: CONTRACT_ADDRESS,
+      timestamp,
+    });
+    if (!approved) {
+      throw new Error("Transaction permission rejected by user.");
+    }
+  }
+
+  console.log(`[Gasless Blockchain] Requesting 0-gas permission for ${eventType} (Chain: ${chainId})`);
+  console.log(`[Gasless Blockchain] Computed Data Hash: ${dataHash}`);
+
+  // Zero-gas EIP-712 signature: MetaMask asks permission without charging any gas
+  const signature = await signer.signTypedData(domain, PROOF_TYPES, message);
+
+  // Relay signed proof to backend so the transaction executes on-chain with 0 user gas
+  const res = await fetch(`${API_BASE_URL}/api/blockchain/relay`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({
+      chainId: String(chainId),
+      eventType: String(eventType),
+      dataHash,
+      actor: address,
+      timestamp,
+      signature,
+      domain,
+    }),
+  });
+
+  const relayResult = await res.json();
+  if (!res.ok) {
+    throw new Error(relayResult.message || "Failed to relay gasless blockchain transaction.");
+  }
+
+  console.log(`[Gasless Blockchain] Transaction confirmed in block: ${relayResult.blockNumber} (Gas Used: ${relayResult.gasUsed})`);
+
+  return relayResult;
 }
 
 /**
@@ -262,7 +365,7 @@ export async function fetchOnChainEvents(chainId) {
     const provider = getProvider();
     const contract = getAgastyaContract(provider);
     const events = await contract.getEvents(chainId);
-    
+
     return events.map((ev) => ({
       eventType: ev.eventType,
       dataHash: ev.dataHash,

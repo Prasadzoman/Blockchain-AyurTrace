@@ -14,6 +14,7 @@ import Dashboard from "./pages/Dashboard";
 import ChainDetails from "./pages/ChainDetails";
 import Manufacturer from "./pages/Manufacturer";
 import { UserContext } from "./context/UserContext";
+import GaslessPermissionModal from "./components/GaslessPermissionModal";
 
 function App() {
   const { user, loading } = useContext(UserContext);
@@ -22,6 +23,7 @@ function App() {
 
   return (
     <Router>
+      <GaslessPermissionModal />
       {user && <Navbar />} {/* show navbar only if logged in */}
       <div className="p-4">
         <Routes>
